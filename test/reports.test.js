@@ -18,7 +18,7 @@ test('individual school reports are searchable without marking the district clos
 	const results = searchReports(closures, notices, 'Springfield Plains Elementary');
 	assert.deepEqual(results.notices, notices);
 	assert.deepEqual(results.results, []);
-	assert.equal(reportLabel(searchReports(closures, notices, 'Clarkston').results[0]), 'No report');
+	assert.equal(reportLabel(searchReports(closures, notices, 'Clarkston').results[0]), 'Open');
 });
 
 test('a refreshed snapshot also updates the status in an existing search', () => {

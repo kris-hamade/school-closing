@@ -113,6 +113,19 @@
 		return Number.isNaN(date.getTime()) ? null : date.toLocaleString();
 	}
 
+	function latestChecked(schools) {
+		let latest = null;
+		for (const school of Object.values(schools || {})) {
+			const checked = Date.parse(school.lastChecked || '');
+			if (Number.isFinite(checked) && (latest === null || checked > latest)) latest = checked;
+		}
+		return latest === null ? null : new Date(latest).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	}
+
+	function latestISDChecked(counties) {
+		return latestChecked(Object.values(counties || {}).flatMap((schools) => Object.values(schools)));
+	}
+
 	function getSchoolTooltip(schoolData) {
 		// Prefer lastStatusChange when available (when the status actually flipped)
 		const statusChangeTs = formatDateTimeString(schoolData?.lastStatusChange);
@@ -146,7 +159,8 @@
 		const stats = {
 			total: schoolEntries.length,
 			closed: closedCount,
-			other: schoolEntries.filter(([, data]) => !data.closed && data.originalStatus).length
+			other: schoolEntries.filter(([, data]) => !data.closed && data.originalStatus).length,
+			lastChecked: latestChecked(Object.fromEntries(schoolEntries))
 		};
 		countyStatsCache.set(schools, stats);
 		return stats;
@@ -528,10 +542,14 @@
 											>{status.closedCount} of {status.totalCount} Closed</span
 										>
 									{:else if !other}
-										<span class="badge badge-unknown">No district reports</span>
+										<span class="badge badge-open"><span aria-hidden="true">●</span> Open</span>
 									{/if}
+									<span class="badge badge-count">{status.closedCount} of {status.totalCount} closed</span>
 									{#if other}
 										<span class="badge badge-partial">{other} other notices</span>
+									{/if}
+									{#if latestISDChecked(counties)}
+										<span class="update-time">Updated {latestISDChecked(counties)}</span>
 									{/if}
 								</div>
 							{/if}
@@ -563,14 +581,18 @@
 											<span class="badge badge-partial county-badge"
 												>{countyStats.closed} of {countyStats.total} closed</span
 											>
-										{:else if !countyStats.other}
-											<span class="badge badge-unknown county-badge">No district reports</span>
+						{:else if !countyStats.other}
+							<span class="badge badge-open county-badge"><span aria-hidden="true">●</span> Open</span>
+							<span class="badge badge-count county-badge">0 of {countyStats.total} closed</span>
 										{/if}
 										{#if countyStats.other}
 											<span class="badge badge-partial county-badge"
 												>{countyStats.other} other notices</span
 											>
 										{/if}
+						{#if countyStats.lastChecked}
+							<span class="update-time">Updated {countyStats.lastChecked}</span>
+						{/if}
 									</div>
 									{#if countyExpanded}
 										<div class="schools-list">
@@ -1134,6 +1156,26 @@
 		border: 1px solid #fbbf24;
 	}
 
+	.badge-open {
+		background: rgba(34, 197, 94, 0.14);
+		color: #7ce5a1;
+		border: 1px solid #29a85a;
+		white-space: nowrap;
+	}
+	.badge-open span { color: #38d878; font-size: 0.65em; margin-right: 0.3rem; }
+	.badge-count {
+		background: rgba(59, 130, 246, 0.12);
+		color: #b6d5ff;
+		border: 1px solid rgba(96, 165, 250, 0.42);
+		white-space: nowrap;
+	}
+	.update-time {
+		color: #a9bad0;
+		font-size: 0.75rem;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+
 	.badge-unknown {
 		background: #223044;
 		color: #bccce0;
@@ -1152,6 +1194,17 @@
 		background-color: rgba(239, 68, 68, 0.2);
 		color: #ff9898;
 		border: 1px solid #ef4444;
+	}
+	.status-badge.badge-unknown {
+		background: rgba(34, 197, 94, 0.14);
+		color: #7ce5a1;
+		border: 1px solid #29a85a;
+	}
+	.status-badge.badge-unknown::before {
+		content: '●';
+		color: #38d878;
+		font-size: 0.7em;
+		margin-right: 0.4rem;
 	}
 
 	/* Responsive Design */
