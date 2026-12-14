@@ -19,17 +19,19 @@ async function fetchUpstream(url, timeoutMs) {
 }
 
 function createProxyResponse(upstream, body, source) {
+	const simulated = upstream.headers.get('x-school-simulation') === 'true';
 	return new Response(body, {
 		status: upstream.status,
 		headers: {
 			'content-type': upstream.headers.get('content-type') || 'application/json',
 			'cache-control':
-				source === 'local'
+				simulated || source === 'local'
 					? 'no-store'
 					: upstream.ok
 						? 'public, max-age=30, s-maxage=30, must-revalidate'
 						: 'no-store',
-			'x-closures-upstream': source
+			'x-closures-upstream': source,
+			...(simulated ? { 'x-school-simulation': 'true', 'x-robots-tag': 'noindex, nofollow' } : {})
 		}
 	});
 }

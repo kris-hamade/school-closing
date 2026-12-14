@@ -360,6 +360,13 @@
 	</div>
 </section>
 
+{#if metadata?.simulated}
+	<div class="simulation-notice" role="alert">
+		<strong>Test mode · fictional school notices</strong>
+		<span>These random closures and delays are simulated. They are not real school alerts.</span>
+	</div>
+{/if}
+
 {#if warning}
 	<div class="refresh-notice" role="status">
 		<span aria-hidden="true">!</span>
@@ -371,11 +378,15 @@
 {/if}
 
 <p class="coverage">
+	{#if metadata?.simulated}
+		ChatGPT School Closings test feed · Round {metadata.round} · Generated every five seconds.
+	{:else}
 	<a href="https://www.wxyz.com/weather/school-closings-delays">WXYZ Metro Detroit</a>
 	{#if metadata?.lastUpdated}
 		· Last checked {formatDateTimeString(metadata.lastUpdated)}{/if}
 	<br />Coverage varies across Michigan. A missing report does not confirm that a school is open.
 	Check your district’s alerts for final decisions.
+	{/if}
 </p>
 
 {#if reports.notices.length}
@@ -405,7 +416,7 @@
 		>
 	</p>
 {:else if metadata && !searchQuery.trim() && !warning}
-	<p class="coverage">WXYZ listed no active closings or delays at the last check.</p>
+	<p class="coverage">{metadata?.simulated ? 'No fictional notices in this test round.' : 'WXYZ listed no active closings or delays at the last check.'}</p>
 {/if}
 
 {#if metadata && isdFilter === 'all' && !searchQuery.trim()}
@@ -789,6 +800,18 @@
 		font-size: 0.9rem;
 		line-height: 1.6;
 		margin: 0 0 1.25rem;
+	}
+	.simulation-notice {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.35rem 0.8rem;
+		align-items: baseline;
+		margin: 0.8rem 0;
+		padding: 0.9rem 1rem;
+		color: #552300;
+		background: #ffefbf;
+		border: 2px solid #dfa318;
+		border-radius: 0.65rem;
 	}
 	.coverage a {
 		color: #84c2ff;
