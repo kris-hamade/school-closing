@@ -1,6 +1,6 @@
 <script>
-	import { lastUpdated } from '$lib/store.js';
-	import WeatherWidget from '$lib/WeatherWidget.svelte';
+	import { lastUpdated } from '#lib/store.js';
+	import WeatherWidget from '#lib/WeatherWidget.svelte';
 </script>
 
 <nav class="site-header">

@@ -1,6 +1,6 @@
 <script>
 	import packageInfo from '../../package.json';
-	import { backendSource } from '$lib/store.js';
+	import { backendSource } from '#lib/store.js';
 
 	$: connectionLabel =
 		$backendSource === 'local'

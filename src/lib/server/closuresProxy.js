@@ -1,18 +1,18 @@
 import { dev } from '$app/environment';
-import { env } from '$env/dynamic/private';
+import { LOCAL_CLOSURES_API_URL } from '$app/env/private';
 
 const PRODUCTION_CLOSURES_URL = 'https://snowday.hamy.app/api/closures';
-const DEFAULT_LOCAL_CLOSURES_URL = 'http://127.0.0.1:3023/api/closures';
 
 async function fetchUpstream(url, timeoutMs) {
 	const controller = new AbortController();
 	const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
 	try {
-		return await globalThis.fetch(url, {
+		const upstream = await globalThis.fetch(url, {
 			headers: { accept: 'application/json' },
 			signal: controller.signal
 		});
+		return { upstream, body: await upstream.text() };
 	} finally {
 		clearTimeout(timeout);
 	}
@@ -27,7 +27,7 @@ function createProxyResponse(upstream, body, source) {
 				source === 'local'
 					? 'no-store'
 					: upstream.ok
-						? 'public, max-age=30, s-maxage=30, stale-while-revalidate=300'
+						? 'public, max-age=30, s-maxage=30, must-revalidate'
 						: 'no-store',
 			'x-closures-upstream': source
 		}
@@ -43,7 +43,7 @@ export async function proxyClosures(path = '') {
 	if (dev) {
 		upstreams.push({
 			name: 'local',
-			baseUrl: env.LOCAL_CLOSURES_API_URL || DEFAULT_LOCAL_CLOSURES_URL,
+			baseUrl: LOCAL_CLOSURES_API_URL,
 			timeoutMs: 1200
 		});
 	}
@@ -51,11 +51,10 @@ export async function proxyClosures(path = '') {
 
 	for (const upstreamConfig of upstreams) {
 		try {
-			const upstream = await fetchUpstream(
+			const { upstream, body } = await fetchUpstream(
 				`${upstreamConfig.baseUrl}${normalizedPath}`,
 				upstreamConfig.timeoutMs
 			);
-			const body = await upstream.text();
 			return createProxyResponse(upstream, body, upstreamConfig.name);
 		} catch (error) {
 			if (upstreamConfig.name === 'production') {
