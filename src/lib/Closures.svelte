@@ -1,7 +1,8 @@
 <script>
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { backendSource, lastUpdated, locationContext } from '$lib/store.js';
-	import { getClosuresUrl } from '$lib/config.js';
+	import { backendSource, lastUpdated, locationContext } from './store.js';
+	import { searchReports, reportWarning, reportLabel, validSnapshot } from './reports.js';
+	import { getClosuresUrl } from './config.js';
 
 	export let isdFilter = 'all';
 	const priorityISDs = ['Oakland Schools', 'Wayne County Regional Educational Service Agency']; // Define your priority ISDs
@@ -10,15 +11,15 @@
 	let metadata = null;
 	let isdStatus = {};
 	let loading = true;
-	let initialLoad = true;
+
 	let error = null;
 	let refreshError = null;
 	let retrying = false;
 	let searchQuery = '';
-	let searchResults = [];
-	let searching = false;
-	let searchError = null;
-	let retryingSearch = false;
+	let now = Date.now();
+	let showAllNotices = false;
+	$: reports = searchReports(closures, metadata?.sourceNotices ?? [], searchQuery);
+	$: warning = refreshError || reportWarning(metadata, now);
 	let expandedISDs = new Set();
 	let expandedCounties = new Set();
 	let filteredISDEntries = [];
@@ -26,88 +27,18 @@
 	let lastLocationCounty = '';
 	let locationMessage = '';
 	let dataVersion = 0;
-	let searchRequestId = 0;
-	let searchController;
 	let closuresController;
 	let refreshInterval;
 	const countyEntriesCache = new Map();
 	const schoolEntriesCache = new Map();
 
-	// Debounce search
-	let searchTimeout;
-	function debounceSearch(query) {
-		clearTimeout(searchTimeout);
-		if (!query.trim()) {
-			searchResults = [];
-			searching = false;
-			return;
-		}
-		searching = true;
-		searchTimeout = setTimeout(async () => {
-			await performSearch(query);
-		}, 300);
-	}
-
-	async function performSearch(query, isRetry = false) {
-		const normalizedQuery = query.trim();
-		const requestId = ++searchRequestId;
-		searchController?.abort();
-		searchController = new AbortController();
-		const timeout = setTimeout(() => searchController.abort(), 8000);
-		try {
-			if (isRetry) {
-				retryingSearch = true;
-				searchError = null;
-			}
-			searchError = null;
-			const encodedQuery = encodeURIComponent(normalizedQuery);
-			const res = await fetch(getClosuresUrl(`school/${encodedQuery}`), {
-				signal: searchController.signal
-			});
-			if (!res.ok) {
-				throw new Error(`Search failed (${res.status})`);
-			}
-			const data = await res.json();
-			if (requestId !== searchRequestId) return;
-			searchResults = Array.isArray(data.results) ? data.results : [];
-			searchError = null; // Clear error on success
-		} catch (err) {
-			if (requestId !== searchRequestId || err.name === 'AbortError') return;
-			console.error(err);
-			searchError = 'School search is temporarily unavailable.';
-			searchResults = [];
-		} finally {
-			clearTimeout(timeout);
-			if (requestId === searchRequestId) {
-				searching = false;
-				retryingSearch = false;
-			}
-		}
-	}
-
-	async function handleSearchRetry(event) {
-		if (event) {
-			event.preventDefault();
-			event.stopPropagation();
-		}
-		await performSearch(searchQuery, true);
-	}
-
 	async function fetchClosures(isRetry = false) {
 		const hasExistingData = Object.keys(closures).length > 0;
-		closuresController?.abort();
+		if (closuresController) return;
 		closuresController = new AbortController();
-		const timeout = setTimeout(() => closuresController.abort(), 12000);
+		const timeout = setTimeout(() => closuresController?.abort(), 15000);
+		retrying = isRetry;
 		try {
-			if (isRetry) {
-				retrying = true;
-				error = null;
-			} else {
-				const shouldShowLoading = initialLoad;
-				if (shouldShowLoading) {
-					loading = true;
-				}
-			}
 			const res = await fetch(getClosuresUrl(), {
 				signal: closuresController.signal
 			});
@@ -119,46 +50,21 @@
 				throw new Error(`Failed to fetch closures data (${res.status})`);
 			}
 			const data = await res.json();
-			if (!data || typeof data !== 'object') throw new Error('Invalid closures response');
-
-			// Clear cache when new data arrives
+			if (!validSnapshot(data)) throw new Error('No verified closure data');
 			countyEntriesCache.clear();
 			schoolEntriesCache.clear();
-
-			// Handle new API structure
-			if (data.closures) {
-				closures = data.closures;
-				metadata = data.metadata || null;
-				isdStatus = data.isdStatus || {};
-			} else {
-				// Backward compatibility: if old structure, use directly
-				closures = data;
-				metadata = data.metadata || null;
-				isdStatus = {};
-			}
-
-			// Provide a fallback metadata object so timestamps are always available
-			if (!metadata) {
-				metadata = {
-					lastUpdated: new Date().toISOString(),
-					fetchError: null,
-					dataSource: null,
-					pullHistory: []
-				};
-			}
-
-			if (metadata?.lastUpdated) {
-				lastUpdated.set(new Date(metadata.lastUpdated).toLocaleString());
-			} else {
-				lastUpdated.set(new Date().toLocaleString());
-			}
+			closures = data.closures;
+			metadata = data.metadata;
+			isdStatus = data.isdStatus || {};
+			now = Date.now();
+			lastUpdated.set(new Date(metadata.lastUpdated).toLocaleString());
 			dataVersion += 1;
-			initialLoad = false;
+
 			error = null; // Clear error on success
 			refreshError = null;
 		} catch (err) {
 			backendSource.set('unavailable');
-			if (err.name === 'AbortError' && hasExistingData) return;
+			now = Date.now();
 			console.error(err);
 			if (hasExistingData) {
 				refreshError = 'Could not refresh. Showing the most recent data available.';
@@ -167,10 +73,8 @@
 			}
 		} finally {
 			clearTimeout(timeout);
-			// Only flip loading off if we turned it on for this fetch (not during retry)
-			if (loading && !isRetry) {
-				loading = false;
-			}
+			closuresController = null;
+			loading = false;
 			retrying = false;
 		}
 	}
@@ -202,72 +106,6 @@
 	// Pass the dependencies explicitly so Svelte recomputes the rendered list
 	// whenever either the selected ISD or closure payload changes.
 	$: filteredISDEntries = getFilteredISDEntries(isdFilter, closures);
-
-	function getISDStatus(isdName) {
-		return isdStatus[isdName] || null;
-	}
-
-	function getISDLastUpdated(isdName) {
-		if (!closures[isdName]) return null;
-
-		let mostRecent = null;
-
-		// Structure: closures[isdName][countyName][schoolName] = schoolData
-		// Iterate through all counties
-		Object.values(closures[isdName]).forEach((countyData) => {
-			// countyData is an object with school names as keys
-			Object.values(countyData).forEach((schoolData) => {
-				// schoolData is the school object with lastChecked, closed, etc.
-				if (schoolData && schoolData.lastChecked) {
-					try {
-						const timestamp = new Date(schoolData.lastChecked).getTime();
-						if (!isNaN(timestamp) && (!mostRecent || timestamp > mostRecent)) {
-							mostRecent = timestamp;
-						}
-					} catch (e) {
-						// Invalid date, skip
-					}
-				}
-			});
-		});
-
-		// If no lastChecked found in schools, fall back to metadata.lastUpdated
-		if (!mostRecent && metadata && metadata.lastUpdated) {
-			try {
-				const metaTimestamp = new Date(metadata.lastUpdated).getTime();
-				if (!isNaN(metaTimestamp)) {
-					mostRecent = metaTimestamp;
-				}
-			} catch (e) {
-				// Invalid date, skip
-			}
-		}
-
-		return mostRecent ? new Date(mostRecent) : null;
-	}
-
-	function formatRelativeTime(date) {
-		if (!date) return '';
-
-		const now = new Date();
-		const diffMs = now.getTime() - date.getTime();
-		const diffMins = Math.floor(diffMs / 60000);
-		const diffHours = Math.floor(diffMs / 3600000);
-		const diffDays = Math.floor(diffMs / 86400000);
-
-		if (diffMins < 1) return 'Just now';
-		if (diffMins < 60) return `${diffMins}m ago`;
-		if (diffHours < 24) return `${diffHours}h ago`;
-		if (diffDays < 7) return `${diffDays}d ago`;
-
-		// For older dates, show formatted date
-		return date.toLocaleDateString('en-US', {
-			month: 'short',
-			day: 'numeric',
-			hour: 'numeric',
-			minute: '2-digit'
-		});
-	}
 
 	function formatDateTimeString(dateStr) {
 		if (!dateStr) return null;
@@ -308,7 +146,7 @@
 		const stats = {
 			total: schoolEntries.length,
 			closed: closedCount,
-			open: schoolEntries.length - closedCount
+			other: schoolEntries.filter(([, data]) => !data.closed && data.originalStatus).length
 		};
 		countyStatsCache.set(schools, stats);
 		return stats;
@@ -368,12 +206,7 @@
 	$: expandedCountiesArray = Array.from(expandedCounties);
 
 	function clearSearch() {
-		searchRequestId += 1;
-		searchController?.abort();
 		searchQuery = '';
-		searchResults = [];
-		searchError = null;
-		searching = false;
 	}
 
 	async function applyISDFilter(nextFilter, { persist = false, manual = false } = {}) {
@@ -386,7 +219,13 @@
 			await expandAllCountiesForISD(isdFilter);
 		}
 
-		if (persist) sessionStorage.setItem('selectedISD', isdFilter);
+		if (persist) {
+			try {
+				sessionStorage.setItem('selectedISD', isdFilter);
+			} catch {
+				// A browser may block storage. Keep the selection in memory.
+			}
+		}
 		if (manual) {
 			hasManualISDSelection = true;
 			locationMessage = '';
@@ -398,10 +237,9 @@
 	}
 
 	function loadISDFromSession() {
-		const storedISD = sessionStorage.getItem('selectedISD');
-		if (storedISD) {
-			isdFilter = storedISD;
-		} else {
+		try {
+			isdFilter = sessionStorage.getItem('selectedISD') || 'all';
+		} catch {
 			isdFilter = 'all';
 		}
 	}
@@ -415,25 +253,16 @@
 		);
 	}
 
-	function findISDForCounty(county) {
-		const targetCounty = normalizeCountyName(county);
-		if (!targetCounty) return null;
-		return (
-			getISDs().find((isd) =>
-				Object.keys(closures[isd] || {}).some(
-					(countyName) => normalizeCountyName(countyName) === targetCounty
-				)
-			) || null
+	function findISDsForCounty(county) {
+		const target = normalizeCountyName(county);
+		return getISDs().filter((isd) =>
+			Object.keys(closures[isd]).some((name) => normalizeCountyName(name) === target)
 		);
 	}
 
 	async function focusSearchResult(result) {
 		if (!result?.isd || !closures[result.isd]) return;
-		searchRequestId += 1;
-		searchController?.abort();
-		searchQuery = '';
-		searchResults = [];
-		searching = false;
+		clearSearch();
 		await applyISDFilter(result.isd, { persist: true, manual: true });
 		await tick();
 		requestAnimationFrame(() => {
@@ -465,8 +294,7 @@
 
 	onDestroy(() => {
 		clearInterval(refreshInterval);
-		clearTimeout(searchTimeout);
-		searchController?.abort();
+
 		closuresController?.abort();
 	});
 
@@ -477,12 +305,16 @@
 		$locationContext.county !== lastLocationCounty
 	) {
 		lastLocationCounty = $locationContext.county;
-		const locatedISD = findISDForCounty($locationContext.county);
-		if (locatedISD && (!hasManualISDSelection || isdFilter === 'all')) {
-			locationMessage = `Showing ${locatedISD} for ${$locationContext.county}`;
-			applyISDFilter(locatedISD);
-		} else if (!locatedISD) {
-			locationMessage = `No Michigan ISD match was found for ${$locationContext.county}`;
+		const matches = findISDsForCounty($locationContext.county);
+		if (!hasManualISDSelection && isdFilter === 'all') {
+			if (matches.length === 1) {
+				locationMessage = `Showing ${matches[0]} for ${$locationContext.county}`;
+				applyISDFilter(matches[0]);
+			} else if (matches.length > 1) {
+				locationMessage = `Several ISDs serve ${$locationContext.county}. Search by name or select an ISD.`;
+			} else {
+				locationMessage = `No Michigan ISD match was found for ${$locationContext.county}`;
+			}
 		}
 	}
 </script>
@@ -514,8 +346,8 @@
 				id="school-search"
 				type="search"
 				bind:value={searchQuery}
-				on:input={(e) => debounceSearch(e.currentTarget.value)}
-				placeholder="Search by school name"
+				on:input={() => (showAllNotices = false)}
+				placeholder="Search districts and school notices"
 				autocomplete="off"
 				class="p-2 rounded border bg-gray-800 text-white flex-1"
 			/>
@@ -528,37 +360,64 @@
 	</div>
 </section>
 
-{#if refreshError}
+{#if warning}
 	<div class="refresh-notice" role="status">
 		<span aria-hidden="true">!</span>
-		{refreshError}
+		{warning}
 		<button on:click={handleRetry} disabled={retrying}
 			>{retrying ? 'Refreshing…' : 'Refresh now'}</button
 		>
 	</div>
 {/if}
 
-<!-- Statistics Dashboard -->
-{#if !loading && !error && metadata && isdFilter === 'all'}
-	<div class="stats-dashboard mb-6">
+<p class="coverage">
+	<a href="https://www.wxyz.com/weather/school-closings-delays">WXYZ Metro Detroit</a>
+	{#if metadata?.lastUpdated}
+		· Last checked {formatDateTimeString(metadata.lastUpdated)}{/if}
+	<br />Coverage varies across Michigan. A missing report does not confirm that a school is open.
+	Check your district’s alerts for final decisions.
+</p>
+
+{#if reports.notices.length}
+	<section class="source-notices" aria-label="School closings and delays">
+		<h2>{searchQuery.trim() ? 'Matching notices' : 'All notices'} ({reports.notices.length})</h2>
+		{#each reports.notices.slice(0, showAllNotices ? undefined : 4) as notice}
+			<div class="notice-row">
+				<strong>{notice.schoolName}</strong>
+				<span>{notice.closureStatus}</span>
+			</div>
+		{/each}
+		{#if reports.notices.length > 4}
+			<button class="clear-search-link" on:click={() => (showAllNotices = !showAllNotices)}>
+				{showAllNotices ? 'Show fewer notices' : 'Show all notices'}
+			</button>
+		{/if}
+	</section>
+{:else if metadata && !Array.isArray(metadata.sourceNotices)}
+	<p class="coverage">
+		Only district matches are available here. Check WXYZ for individual schools and delays.
+	</p>
+{:else if searchQuery.trim() && metadata?.sourceNotices?.length}
+	<p class="coverage">
+		Individual buildings may be listed separately.
+		<button class="clear-search-link" on:click={clearSearch}
+			>View all notices ({metadata.sourceNotices.length})</button
+		>
+	</p>
+{:else if metadata && !searchQuery.trim() && !warning}
+	<p class="coverage">WXYZ listed no active closings or delays at the last check.</p>
+{/if}
+
+{#if metadata && isdFilter === 'all' && !searchQuery.trim()}
+	<div class="stats-dashboard">
 		<div class="stat-card">
-			<div class="stat-value">{metadata.totalSchools ?? 0}</div>
-			<div class="stat-label">Total Schools</div>
+			<div class="stat-value">{metadata.totalSchools}</div>
+			<div class="stat-label">Directory listings</div>
 		</div>
 		<div class="stat-card stat-closed">
-			<div class="stat-value">{metadata.closedSchools ?? 0}</div>
-			<div class="stat-label">Closed</div>
+			<div class="stat-value">{metadata.closedSchools}</div>
+			<div class="stat-label">Listings reported closed</div>
 		</div>
-		<div class="stat-card stat-open">
-			<div class="stat-value">{(metadata.totalSchools ?? 0) - (metadata.closedSchools ?? 0)}</div>
-			<div class="stat-label">Open</div>
-		</div>
-		{#if metadata.fetchError}
-			<div class="stat-card stat-warning">
-				<div class="stat-label">⚠️ Using cached data</div>
-				<div class="stat-sublabel">{metadata.fetchError}</div>
-			</div>
-		{/if}
 	</div>
 {/if}
 
@@ -582,39 +441,23 @@
 		{/if}
 	</div>
 	<!-- Search Results -->
-{:else if searchQuery}
-	{#if searching}
-		<div class="loading-container">
-			<div class="spinner"></div>
-			<p class="mt-4 text-yellow-400">Searching...</p>
-		</div>
-	{:else if searchError}
-		<div class="error-container">
-			{#if retryingSearch}
-				<div class="loading-container">
-					<div class="spinner"></div>
-					<p class="mt-4 text-yellow-400">Retrying search...</p>
-				</div>
-			{:else}
-				<p class="text-red-500">⚠️ {searchError}</p>
-				<button on:click={handleSearchRetry} class="retry-btn">Retry</button>
-			{/if}
-		</div>
-	{:else if searchResults.length > 0}
+{:else if searchQuery.trim()}
+	{#if reports.results.length}
 		<div class="search-results-container">
 			<h2 class="text-2xl font-bold mb-4">Search Results for "{searchQuery}"</h2>
 			<div class="search-results-list">
-				{#each searchResults as result}
+				{#each reports.results as result}
 					<button class="search-result-item" on:click={() => focusSearchResult(result)}>
 						<div class="result-header">
 							<span class="result-school-name">{result.school}</span>
 							<span
 								class="status-badge"
 								class:badge-closed={result.closed}
-								class:badge-open={!result.closed}
+								class:badge-partial={!result.closed && !!result.originalStatus}
+								class:badge-unknown={!result.closed && !result.originalStatus}
 								title={getSchoolTooltip(result)}
 							>
-								{result.closed ? 'Closed' : 'Open'}
+								{reportLabel(result)}
 							</span>
 						</div>
 						<div class="result-details">
@@ -627,9 +470,9 @@
 				{/each}
 			</div>
 		</div>
-	{:else}
+	{:else if !reports.notices.length}
 		<div class="empty-state">
-			<p>No schools found matching "{searchQuery}"</p>
+			<p>No directory listings or notices matching "{searchQuery}"</p>
 			<button on:click={clearSearch} class="clear-search-link">Clear search</button>
 		</div>
 	{/if}
@@ -642,7 +485,11 @@
 			</div>
 		{:else}
 			{#each filteredISDEntries as [isd, counties] (isd)}
-				{@const status = getISDStatus(isd)}
+				{@const status = isdStatus[isd]}
+				{@const other = Object.values(counties).reduce(
+					(sum, schools) => sum + getCountyStats(schools).other,
+					0
+				)}
 				{@const isExpanded = expandedISDs.has(isd)}
 				<div class="isd-block" id={`isd-${encodeURIComponent(isd)}`}>
 					<div
@@ -664,13 +511,16 @@
 							{#if status}
 								<div class="isd-status-badges">
 									{#if status.allClosed}
-										<span class="badge badge-all-closed">All Closed</span>
+										<span class="badge badge-all-closed">All reported closed</span>
 									{:else if status.closedCount > 0}
 										<span class="badge badge-partial"
 											>{status.closedCount} of {status.totalCount} Closed</span
 										>
-									{:else}
-										<span class="badge badge-open">All Open</span>
+									{:else if !other}
+										<span class="badge badge-unknown">No district reports</span>
+									{/if}
+									{#if other}
+										<span class="badge badge-partial">{other} other notices</span>
 									{/if}
 								</div>
 							{/if}
@@ -698,14 +548,17 @@
 									>
 										<span class="expand-icon small">{countyExpanded ? '▼' : '▶'}</span>
 										<h3 class="text-xl font-semibold">{county}</h3>
-										{#if countyStats.closed === 0}
-											<span class="badge badge-open county-badge">ALL OPEN</span>
-										{:else if countyStats.closed === countyStats.total}
-											<span class="badge badge-all-closed county-badge">ALL CLOSED</span>
-										{:else}
-											<span class="badge badge-partial county-badge">
-												{countyStats.closed} OF {countyStats.total} CLOSED
-											</span>
+										{#if countyStats.closed}
+											<span class="badge badge-partial county-badge"
+												>{countyStats.closed} of {countyStats.total} closed</span
+											>
+										{:else if !countyStats.other}
+											<span class="badge badge-unknown county-badge">No district reports</span>
+										{/if}
+										{#if countyStats.other}
+											<span class="badge badge-partial county-badge"
+												>{countyStats.other} other notices</span
+											>
 										{/if}
 									</div>
 									{#if countyExpanded}
@@ -716,10 +569,11 @@
 													<span
 														class="status-badge"
 														class:badge-closed={data.closed}
-														class:badge-open={!data.closed}
+														class:badge-partial={!data.closed && !!data.originalStatus}
+														class:badge-unknown={!data.closed && !data.originalStatus}
 														title={getSchoolTooltip(data)}
 													>
-														{data.closed ? '● Closed' : '● Open'}
+														{reportLabel(data)}
 													</span>
 												</div>
 											{/each}
@@ -740,7 +594,7 @@
 		color: #fbbf24;
 	}
 	.text-red-500 {
-		color: #ef4444;
+		color: #ff9898;
 	}
 
 	/* Controls Section */
@@ -789,6 +643,10 @@
 		padding: 0.75rem 2.8rem 0.75rem 0.9rem;
 		border-radius: 10px;
 		box-sizing: border-box;
+	}
+
+	#school-search::-webkit-search-cancel-button {
+		display: none;
 	}
 
 	#school-search:focus {
@@ -868,6 +726,7 @@
 
 	.refresh-notice > span {
 		display: grid;
+		flex-shrink: 0;
 		place-items: center;
 		width: 20px;
 		height: 20px;
@@ -907,18 +766,8 @@
 	}
 
 	.stat-card.stat-closed {
-		border-color: #ef4444;
+		border-color: #ff9898;
 		background-color: rgba(239, 68, 68, 0.1);
-	}
-
-	.stat-card.stat-open {
-		border-color: #22c55e;
-		background-color: rgba(34, 197, 94, 0.1);
-	}
-
-	.stat-card.stat-warning {
-		border-color: #fbbf24;
-		background-color: rgba(251, 191, 36, 0.1);
 	}
 
 	.stat-value {
@@ -935,12 +784,39 @@
 		letter-spacing: 0.5px;
 	}
 
-	.stat-sublabel {
-		font-size: 0.75rem;
-		color: #a0a0a0;
-		margin-top: 0.25rem;
+	.coverage {
+		color: #b4c4d9;
+		font-size: 0.9rem;
+		line-height: 1.6;
+		margin: 0 0 1.25rem;
 	}
-
+	.coverage a {
+		color: #84c2ff;
+		font-weight: 650;
+	}
+	.source-notices {
+		margin-bottom: 1.25rem;
+		padding: 1rem 1.2rem;
+		background: #172333;
+		border: 1px solid #365273;
+		border-radius: 14px;
+	}
+	.source-notices h2 {
+		font-size: 1.1rem;
+		margin: 0 0 0.65rem;
+	}
+	.notice-row {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		gap: 0.3rem 1rem;
+		padding: 0.7rem 0;
+		border-top: 1px solid #31445b;
+		overflow-wrap: anywhere;
+	}
+	.notice-row span {
+		color: #ffda87;
+	}
 	/* Loading State */
 	.loading-container {
 		display: flex;
@@ -981,7 +857,7 @@
 	}
 
 	.retry-btn {
-		background-color: #ef4444;
+		background-color: #ff9898;
 		color: white;
 		border: none;
 		padding: 0.5rem 1.5rem;
@@ -1209,7 +1085,7 @@
 
 	.school-name {
 		flex: 1;
-		min-width: 200px;
+		min-width: min(200px, 100%);
 		color: white;
 	}
 
@@ -1225,7 +1101,7 @@
 
 	.badge-all-closed {
 		background-color: rgba(239, 68, 68, 0.2);
-		color: #ef4444;
+		color: #ff9898;
 		border: 1px solid #ef4444;
 	}
 
@@ -1235,10 +1111,10 @@
 		border: 1px solid #fbbf24;
 	}
 
-	.badge-open {
-		background-color: rgba(34, 197, 94, 0.2);
-		color: #22c55e;
-		border: 1px solid #22c55e;
+	.badge-unknown {
+		background: #223044;
+		color: #bccce0;
+		border: 1px solid #42526a;
 	}
 
 	.status-badge {
@@ -1246,19 +1122,13 @@
 		border-radius: 12px;
 		font-size: 0.75rem;
 		font-weight: 600;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.status-badge.badge-closed {
 		background-color: rgba(239, 68, 68, 0.2);
-		color: #ef4444;
+		color: #ff9898;
 		border: 1px solid #ef4444;
-	}
-
-	.status-badge.badge-open {
-		background-color: rgba(34, 197, 94, 0.2);
-		color: #22c55e;
-		border: 1px solid #22c55e;
 	}
 
 	/* Responsive Design */

@@ -1,6 +1,6 @@
 <script>
 	import { onDestroy, onMount } from 'svelte';
-	import { locationContext } from '$lib/store.js';
+	import { locationContext } from './store.js';
 
 	const DEFAULT_LOCATION = { name: 'Lansing', latitude: 42.7325, longitude: -84.5555 };
 	const CACHE_KEY = 'school-closures-weather';
@@ -26,9 +26,13 @@
 		51: ['Light drizzle', '🌦️'],
 		53: ['Drizzle', '🌦️'],
 		55: ['Heavy drizzle', '🌧️'],
+		56: ['Light freezing drizzle', '🧊'],
+		57: ['Heavy freezing drizzle', '🧊'],
 		61: ['Light rain', '🌦️'],
 		63: ['Rain', '🌧️'],
 		65: ['Heavy rain', '🌧️'],
+		66: ['Light freezing rain', '🧊'],
+		67: ['Heavy freezing rain', '🧊'],
 		71: ['Light snow', '🌨️'],
 		73: ['Snow', '🌨️'],
 		75: ['Heavy snow', '❄️'],
@@ -86,7 +90,15 @@
 			});
 			if (!response.ok) throw new Error(`Weather service returned ${response.status}`);
 			const data = await response.json();
-			if (!data.current || !data.daily) throw new Error('Weather data was incomplete');
+			if (
+				![
+					data.current?.temperature_2m,
+					data.current?.weather_code,
+					data.daily?.temperature_2m_max?.[0],
+					data.daily?.temperature_2m_min?.[0]
+				].every(Number.isFinite)
+			)
+				throw new Error('Weather data was incomplete');
 			if (requestId !== weatherRequestId) return;
 
 			weather = {
@@ -98,12 +110,16 @@
 			activeLocation = location;
 			locationName = location.name;
 			error = '';
-			localStorage.setItem(
-				CACHE_KEY,
-				JSON.stringify({ weather, locationName, location, savedAt: Date.now() })
-			);
-		} catch (requestError) {
-			if (requestId === weatherRequestId && (requestError.name !== 'AbortError' || !weather)) {
+			try {
+				localStorage.setItem(
+					CACHE_KEY,
+					JSON.stringify({ weather, locationName, location, savedAt: Date.now() })
+				);
+			} catch {
+				// Fresh weather is still valid when storage is disabled.
+			}
+		} catch {
+			if (requestId === weatherRequestId) {
 				error = weather ? 'Weather may be out of date' : 'Weather unavailable';
 			}
 		} finally {
@@ -127,7 +143,7 @@
 			const result = await response.json();
 			locationContext.set({
 				status: result.county ? 'ready' : 'unmatched',
-				county: result.county,
+				county: result.state === 'Michigan' ? result.county : null,
 				city: result.city
 			});
 			return result;
@@ -209,6 +225,7 @@
 			<div class="weather-detail">
 				{condition[0]} · H {Math.round(weather.high)}° / L {Math.round(weather.low)}°
 			</div>
+			{#if error}<div class="weather-error" role="status">{error}</div>{/if}
 		</div>
 	{:else}
 		<div class="weather-main">
@@ -235,7 +252,6 @@
 			</svg>
 		{/if}
 	</button>
-	{#if error && weather}<span class="sr-only" aria-live="polite">{error}</span>{/if}
 </section>
 
 <style>
@@ -277,7 +293,6 @@
 	.weather-detail {
 		color: #9eacc0;
 		font-size: 0.7rem;
-		white-space: nowrap;
 	}
 
 	.location-button,
@@ -353,16 +368,9 @@
 		width: 135px;
 		height: 24px;
 	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
+	.weather-error {
+		color: #ffda87;
+		font-size: 0.75rem;
 	}
 	@keyframes pulse {
 		50% {

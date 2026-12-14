@@ -1,5 +1,5 @@
 <script>
-	import Closures from '$lib/Closures.svelte';
+	import Closures from '../lib/Closures.svelte';
 
 	let isdFilter = 'all';
 </script>
@@ -8,7 +8,7 @@
 	<header class="page-intro">
 		<p class="eyebrow">Michigan district status</p>
 		<h1>Know before you go.</h1>
-		<p>Search your school or browse live closure reports by intermediate school district.</p>
+		<p>Search school notices and delays, or browse by intermediate school district (ISD).</p>
 	</header>
 	<Closures bind:isdFilter />
 </div>
