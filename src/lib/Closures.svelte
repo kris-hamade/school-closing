@@ -381,7 +381,7 @@
 	{#if metadata?.simulated}
 		ChatGPT School Closings test feed · Round {metadata.round} · Generated every five seconds.
 	{:else}
-	<a href="https://www.wxyz.com/weather/school-closings-delays">WXYZ Metro Detroit</a>
+	School closure reports
 	{#if metadata?.lastUpdated}
 		· Last checked {formatDateTimeString(metadata.lastUpdated)}{/if}
 	<br />Coverage varies across Michigan. A missing report does not confirm that a school is open.
@@ -406,7 +406,7 @@
 	</section>
 {:else if metadata && !Array.isArray(metadata.sourceNotices)}
 	<p class="coverage">
-		Only district matches are available here. Check WXYZ for individual schools and delays.
+		Only district matches are available here. Check local school announcements for individual buildings and delays.
 	</p>
 {:else if searchQuery.trim() && metadata?.sourceNotices?.length}
 	<p class="coverage">
@@ -416,7 +416,7 @@
 		>
 	</p>
 {:else if metadata && !searchQuery.trim() && !warning}
-	<p class="coverage">{metadata?.simulated ? 'No fictional notices in this test round.' : 'WXYZ listed no active closings or delays at the last check.'}</p>
+	<p class="coverage">{metadata?.simulated ? 'No fictional notices in this test round.' : 'No active closings or delays were listed at the last check.'}</p>
 {/if}
 
 {#if metadata && isdFilter === 'all' && !searchQuery.trim()}
