@@ -1,4 +1,4 @@
-import { proxyClosures } from '$lib/server/closuresProxy.js';
+import { proxyClosures } from '#lib/server/closuresProxy.js';
 
 export function GET() {
 	return proxyClosures();

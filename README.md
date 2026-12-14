@@ -2,6 +2,10 @@
 
 SvelteKit frontend for Michigan school closure status, district search, and local weather.
 
+Use the Node version in `.nvmrc` (minimum 22.19). Run `npm ci`, `npm test` and `npm run build` before publishing. The SvelteKit 3 Cloudflare adapter in `vite.config.js` produces `.svelte-kit/cloudflare` for Pages.
+
+Search uses the same minute-by-minute snapshot as browsing. [WXYZ](https://www.wxyz.com/weather/school-closings-delays) covers Metro Detroit. Individual school notices can appear without a district-wide report, including when an ISD filter is active. The app warns on failed refreshes, incomplete parsing and snapshots older than ten minutes.
+
 ## Local backend
 
 During `npm run dev`, API requests automatically prefer a backend running at
