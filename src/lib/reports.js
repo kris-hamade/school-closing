@@ -35,7 +35,7 @@ export function reportWarning(metadata, now) {
 }
 
 export function reportLabel(status) {
-	return status.originalStatus || (status.closed ? 'Closed' : 'No report');
+	return status.originalStatus || (status.closed ? 'Closed' : 'Open');
 }
 
 export function validSnapshot(data) {
