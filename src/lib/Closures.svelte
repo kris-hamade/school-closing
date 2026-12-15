@@ -3,6 +3,7 @@
 	import { backendSource, lastUpdated, locationContext } from './store.js';
 	import { searchReports, reportWarning, reportLabel, summarizeNotices, validSnapshot } from './reports.js';
 	import { getClosuresUrl } from './config.js';
+	import NoticeList from './NoticeList.svelte';
 
 	export let isdFilter = 'all';
 	const priorityISDs = ['Oakland Schools', 'Wayne County Regional Educational Service Agency']; // Define your priority ISDs
@@ -17,7 +18,7 @@
 	let retrying = false;
 	let searchQuery = '';
 	let now = Date.now();
-	let visibleNoticeCount = 10;
+	let noticeDialog;
 	$: reports = searchReports(closures, metadata?.sourceNotices ?? [], searchQuery);
 	$: noticeSummary = summarizeNotices(reports.notices);
 	$: warning = refreshError || reportWarning(metadata, now);
@@ -56,7 +57,6 @@
 			schoolEntriesCache.clear();
 			closures = data.closures;
 			metadata = data.metadata;
-			visibleNoticeCount = 10;
 			isdStatus = data.isdStatus || {};
 			now = Date.now();
 			lastUpdated.set(new Date(metadata.lastUpdated).toLocaleString());
@@ -362,7 +362,6 @@
 				id="school-search"
 				type="search"
 				bind:value={searchQuery}
-				on:input={() => (visibleNoticeCount = 10)}
 				placeholder="Search districts and school notices"
 				autocomplete="off"
 				class="p-2 rounded border bg-gray-800 text-white flex-1"
@@ -405,57 +404,47 @@
 	{/if}
 </p>
 
-{#if reports.notices.length}
-	<section class="source-notices" aria-label="School closings and delays">
-		<div class="notice-heading">
-			<div>
-				<h2>{searchQuery.trim() ? 'Matching notices' : 'School notices'} ({noticeSummary.total.toLocaleString()})</h2>
-				<p>{noticeSummary.closed.toLocaleString()} closed · {noticeSummary.other.toLocaleString()} delays or other notices</p>
-			</div>
-			<span class="notice-range">Showing {Math.min(visibleNoticeCount, noticeSummary.total).toLocaleString()} of {noticeSummary.total.toLocaleString()}</span>
-		</div>
-		{#each reports.notices.slice(0, visibleNoticeCount) as notice}
-			<div class="notice-row">
-				<strong>{notice.schoolName}</strong>
-				<span>{notice.closureStatus}</span>
-			</div>
-		{/each}
-		{#if visibleNoticeCount > 10}
-			<button class="clear-search-link" on:click={() => (visibleNoticeCount = 10)}>Show first 10</button>
-		{/if}
-		{#if visibleNoticeCount < noticeSummary.total}
-			<button class="clear-search-link" on:click={() => (visibleNoticeCount = Math.min(visibleNoticeCount + 10, noticeSummary.total))}>
-				Show next {Math.min(10, noticeSummary.total - visibleNoticeCount)} notices
-				({(noticeSummary.total - visibleNoticeCount).toLocaleString()} remaining)
-			</button>
-		{/if}
-	</section>
-{:else if metadata && !Array.isArray(metadata.sourceNotices)}
+{#if metadata && !Array.isArray(metadata.sourceNotices)}
 	<p class="coverage">
 		Only district matches are available here. Check local school announcements for individual buildings and delays.
 	</p>
-{:else if searchQuery.trim() && metadata?.sourceNotices?.length}
-	<p class="coverage">
-		Individual buildings may be listed separately.
-		<button class="clear-search-link" on:click={clearSearch}
-			>View all notices ({metadata.sourceNotices.length})</button
-		>
-	</p>
-{:else if metadata && !searchQuery.trim() && !warning}
-	<p class="coverage">{metadata?.simulated ? 'No fictional notices in this test round.' : 'No active closings or delays were listed at the last check.'}</p>
+{:else if metadata && !searchQuery.trim() && !warning && !noticeSummary.total}
+	<p class="coverage">{metadata.simulated ? 'No fictional notices in this test round.' : 'No active closings or delays were listed at the last check.'}</p>
 {/if}
 
-{#if metadata && isdFilter === 'all' && !searchQuery.trim()}
-	<div class="stats-dashboard">
-		<div class="stat-card">
-			<div class="stat-value">{metadata.totalSchools}</div>
-			<div class="stat-label">Directory listings</div>
-		</div>
-		<div class="stat-card stat-closed">
-			<div class="stat-value">{metadata.closedSchools}</div>
-			<div class="stat-label">Listings reported closed</div>
-		</div>
+{#if metadata && !searchQuery.trim() && (isdFilter === 'all' || noticeSummary.total)}
+	<div class="stats-dashboard" class:filtered={isdFilter !== 'all'}>
+		{#if isdFilter === 'all'}
+			<div class="stat-card">
+				<strong>{metadata.totalSchools}</strong> Directory listings
+			</div>
+			<div class="stat-card stat-closed">
+				<strong>{metadata.closedSchools}</strong> Reported closed
+			</div>
+		{/if}
+		{#if noticeSummary.total}
+			<button class="notice-trigger" aria-haspopup="dialog" on:click={() => noticeDialog.showModal()}>
+				<span>
+					<strong>View {noticeSummary.total.toLocaleString()} school {noticeSummary.total === 1 ? 'notice' : 'notices'}</strong>
+					<small>{noticeSummary.closed.toLocaleString()} closed · {noticeSummary.other.toLocaleString()} delays or other notices</small>
+				</span>
+				<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none">
+					<path d="m6 3 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+				</svg>
+			</button>
+		{/if}
 	</div>
+	<dialog bind:this={noticeDialog} aria-labelledby="notice-title">
+		<div class="dialog-header">
+			<h2 id="notice-title">{metadata.simulated ? 'Test notices' : 'School notices'}</h2>
+			<button on:click={() => noticeDialog.close()}>Close</button>
+		</div>
+		{#if noticeSummary.total}
+			<NoticeList notices={reports.notices} />
+		{:else}
+			<p>There are no current notices.</p>
+		{/if}
+	</dialog>
 {/if}
 
 <!-- Loading State -->
@@ -513,6 +502,14 @@
 			<button on:click={clearSearch} class="clear-search-link">Clear search</button>
 		</div>
 	{/if}
+	{#if reports.notices.length}
+		<section class="matching-notices" aria-label="Matching school notices">
+			<h2>Matching notices ({reports.notices.length.toLocaleString()})</h2>
+			{#key searchQuery}
+				<NoticeList notices={reports.notices} />
+			{/key}
+		</section>
+	{/if}
 	<!-- Main Closures Display -->
 {:else}
 	<div id="closure-container" class="mt-4">
@@ -549,14 +546,10 @@
 								<div class="isd-status-badges">
 									{#if status.allClosed}
 										<span class="badge badge-all-closed">All reported closed</span>
-									{:else if status.closedCount > 0}
-										<span class="badge badge-partial"
-											>{status.closedCount} of {status.totalCount} Closed</span
-										>
-									{:else if !other}
+									{:else if !status.closedCount && !other}
 										<span class="badge badge-open"><span aria-hidden="true">●</span> Open</span>
 									{/if}
-									<span class="badge badge-count">{status.closedCount} of {status.totalCount} closed</span>
+									<span class="badge" class:badge-count={!status.closedCount || status.allClosed} class:badge-partial={status.closedCount && !status.allClosed}>{status.closedCount} of {status.totalCount} closed</span>
 									{#if other}
 										<span class="badge badge-partial">{other} other notices</span>
 									{/if}
@@ -794,39 +787,79 @@
 		cursor: wait;
 	}
 
-	/* Statistics Dashboard */
 	.stats-dashboard {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-		gap: 1rem;
-		margin-bottom: 2rem;
+		display: flex;
+		gap: 0.75rem;
+		margin-bottom: 1.25rem;
 	}
-
-	.stat-card {
-		background-color: #141d29;
-		border-radius: 14px;
-		padding: 1.5rem;
-		text-align: center;
+	.stat-card, .notice-trigger {
+		flex: 1;
+		background: #141d29;
 		border: 1px solid #2a3749;
+		border-radius: 12px;
+		padding: 0.8rem 1rem;
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		color: #c0ccdc;
+		font-size: 0.88rem;
 	}
-
-	.stat-card.stat-closed {
-		border-color: #ff9898;
-		background-color: rgba(239, 68, 68, 0.1);
-	}
-
-	.stat-value {
-		font-size: 2rem;
-		font-weight: bold;
+	.stat-card strong {
+		font-size: 1.55rem;
 		color: white;
-		margin-bottom: 0.5rem;
 	}
-
-	.stat-label {
-		font-size: 0.875rem;
-		color: #dcdcdc;
-		text-transform: uppercase;
-		letter-spacing: 0.5px;
+	.stat-closed strong { color: #ffaaaa; }
+	.notice-trigger {
+		flex: 1.35;
+		justify-content: space-between;
+		background: #192d45;
+		border-color: #365a80;
+		text-align: left;
+		color: #a9d4ff;
+		font: inherit;
+	}
+	.notice-trigger small {
+		display: block;
+		margin-top: 0.15rem;
+		color: #c0ccdc;
+	}
+	.notice-trigger, .dialog-header button { cursor: pointer; }
+	.notice-trigger:hover, .dialog-header button:hover { background: #224167; }
+	.notice-trigger:focus-visible, .dialog-header button:focus-visible {
+		outline: 2px solid #90caff;
+		outline-offset: 2px;
+	}
+	.filtered .notice-trigger small { display: inline; margin-left: 0.65rem; }
+	dialog, .matching-notices {
+		box-sizing: border-box;
+		padding: 1.1rem;
+		background: #141f2f;
+		color: white;
+		border: 1px solid #365273;
+		border-radius: 16px;
+	}
+	dialog {
+		width: min(38rem, 94vw);
+		max-height: 85dvh;
+		box-shadow: 0 20px 60px #0006;
+	}
+	dialog::backdrop { background: #050b15ba; }
+	:global(body:has(dialog[open])) { overflow: hidden; }
+	.matching-notices { max-width: 900px; margin: 1rem auto; }
+	.dialog-header {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 1rem;
+	}
+	.dialog-header h2, .matching-notices h2 { font-size: 1.14rem; margin: 0; }
+	.dialog-header button {
+		background: #213754;
+		color: #b6d9ff;
+		border: 1px solid #365273;
+		border-radius: 8px;
+		padding: 0.65rem 0.9rem;
+		font-weight: 650;
 	}
 
 	.coverage {
@@ -846,41 +879,6 @@
 		background: #ffefbf;
 		border: 2px solid #dfa318;
 		border-radius: 0.65rem;
-	}
-	.source-notices {
-		margin-bottom: 1.25rem;
-		padding: 1rem 1.2rem;
-		background: #172333;
-		border: 1px solid #365273;
-		border-radius: 14px;
-	}
-	.notice-heading {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 0.5rem 1rem;
-	}
-	.notice-heading p, .notice-range {
-		color: #b4c4d9;
-		font-size: 0.8rem;
-		margin: 0.25rem 0 0;
-	}
-	.source-notices h2 {
-		font-size: 1.1rem;
-		margin: 0 0 0.65rem;
-	}
-	.notice-row {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		gap: 0.3rem 1rem;
-		padding: 0.7rem 0;
-		border-top: 1px solid #31445b;
-		overflow-wrap: anywhere;
-	}
-	.notice-row span {
-		color: #ffda87;
 	}
 	/* Loading State */
 	.loading-container {
@@ -1233,8 +1231,12 @@
 			grid-template-columns: 1fr;
 		}
 		.stats-dashboard {
+			display: grid;
 			grid-template-columns: repeat(2, 1fr);
+			gap: 0.5rem;
 		}
+		.notice-trigger { grid-column: 1 / -1; }
+		.filtered .notice-trigger small { display: block; margin-left: 0; }
 
 		.isd-header-content {
 			flex-direction: column;
@@ -1256,12 +1258,12 @@
 	}
 
 	@media (max-width: 480px) {
-		.stats-dashboard {
-			grid-template-columns: 1fr;
-		}
-
-		.stat-value {
-			font-size: 1.5rem;
+		.stat-card {
+			flex-direction: column;
+			gap: 0.15rem;
+			padding: 0.6rem 0.25rem;
+			font-size: 0.8rem;
+			text-align: center;
 		}
 	}
 </style>
