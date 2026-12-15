@@ -38,6 +38,14 @@ export function reportLabel(status) {
 	return status.originalStatus || (status.closed ? 'Closed' : 'Open');
 }
 
+export function summarizeNotices(notices = []) {
+	const closed = notices.filter((notice) =>
+		/^closed\b/i.test(notice.closureStatus || '') &&
+		! /\b(only|except|early|after[- ]school|evening|pre-?school|offices?|activities|grades?|child\s?care|half[- ]day|partial|elementary|high school|middle school)\b/i.test(notice.closureStatus)
+	).length;
+	return { total: notices.length, closed, other: notices.length - closed };
+}
+
 export function validSnapshot(data) {
 	return Boolean(
 		data?.closures &&

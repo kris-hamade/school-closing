@@ -1,7 +1,7 @@
 <script>
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { backendSource, lastUpdated, locationContext } from './store.js';
-	import { searchReports, reportWarning, reportLabel, validSnapshot } from './reports.js';
+	import { searchReports, reportWarning, reportLabel, summarizeNotices, validSnapshot } from './reports.js';
 	import { getClosuresUrl } from './config.js';
 
 	export let isdFilter = 'all';
@@ -17,8 +17,9 @@
 	let retrying = false;
 	let searchQuery = '';
 	let now = Date.now();
-	let showAllNotices = false;
+	let visibleNoticeCount = 10;
 	$: reports = searchReports(closures, metadata?.sourceNotices ?? [], searchQuery);
+	$: noticeSummary = summarizeNotices(reports.notices);
 	$: warning = refreshError || reportWarning(metadata, now);
 	let expandedISDs = new Set();
 	let expandedCounties = new Set();
@@ -55,6 +56,7 @@
 			schoolEntriesCache.clear();
 			closures = data.closures;
 			metadata = data.metadata;
+			visibleNoticeCount = 10;
 			isdStatus = data.isdStatus || {};
 			now = Date.now();
 			lastUpdated.set(new Date(metadata.lastUpdated).toLocaleString());
@@ -360,7 +362,7 @@
 				id="school-search"
 				type="search"
 				bind:value={searchQuery}
-				on:input={() => (showAllNotices = false)}
+				on:input={() => (visibleNoticeCount = 10)}
 				placeholder="Search districts and school notices"
 				autocomplete="off"
 				class="p-2 rounded border bg-gray-800 text-white flex-1"
@@ -405,16 +407,26 @@
 
 {#if reports.notices.length}
 	<section class="source-notices" aria-label="School closings and delays">
-		<h2>{searchQuery.trim() ? 'Matching notices' : 'All notices'} ({reports.notices.length})</h2>
-		{#each reports.notices.slice(0, showAllNotices ? undefined : 4) as notice}
+		<div class="notice-heading">
+			<div>
+				<h2>{searchQuery.trim() ? 'Matching notices' : 'School notices'} ({noticeSummary.total.toLocaleString()})</h2>
+				<p>{noticeSummary.closed.toLocaleString()} closed · {noticeSummary.other.toLocaleString()} delays or other notices</p>
+			</div>
+			<span class="notice-range">Showing {Math.min(visibleNoticeCount, noticeSummary.total).toLocaleString()} of {noticeSummary.total.toLocaleString()}</span>
+		</div>
+		{#each reports.notices.slice(0, visibleNoticeCount) as notice}
 			<div class="notice-row">
 				<strong>{notice.schoolName}</strong>
 				<span>{notice.closureStatus}</span>
 			</div>
 		{/each}
-		{#if reports.notices.length > 4}
-			<button class="clear-search-link" on:click={() => (showAllNotices = !showAllNotices)}>
-				{showAllNotices ? 'Show fewer notices' : 'Show all notices'}
+		{#if visibleNoticeCount > 10}
+			<button class="clear-search-link" on:click={() => (visibleNoticeCount = 10)}>Show first 10</button>
+		{/if}
+		{#if visibleNoticeCount < noticeSummary.total}
+			<button class="clear-search-link" on:click={() => (visibleNoticeCount = Math.min(visibleNoticeCount + 10, noticeSummary.total))}>
+				Show next {Math.min(10, noticeSummary.total - visibleNoticeCount)} notices
+				({(noticeSummary.total - visibleNoticeCount).toLocaleString()} remaining)
 			</button>
 		{/if}
 	</section>
@@ -835,16 +847,24 @@
 		border: 2px solid #dfa318;
 		border-radius: 0.65rem;
 	}
-	.coverage a {
-		color: #84c2ff;
-		font-weight: 650;
-	}
 	.source-notices {
 		margin-bottom: 1.25rem;
 		padding: 1rem 1.2rem;
 		background: #172333;
 		border: 1px solid #365273;
 		border-radius: 14px;
+	}
+	.notice-heading {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.5rem 1rem;
+	}
+	.notice-heading p, .notice-range {
+		color: #b4c4d9;
+		font-size: 0.8rem;
+		margin: 0.25rem 0 0;
 	}
 	.source-notices h2 {
 		font-size: 1.1rem;
