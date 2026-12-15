@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reportLabel, reportWarning, searchReports, validSnapshot } from '../src/lib/reports.js';
+import { reportLabel, reportWarning, searchReports, summarizeNotices, validSnapshot } from '../src/lib/reports.js';
 
 const notices = [
 	{ schoolName: 'Springfield Plains Elem', closureStatus: 'Closed Mon, Due To Building Problem' }
@@ -44,4 +44,12 @@ test('missing, stale, failed and incomplete reports never indicate a successful 
 		reportWarning({ ...metadata, malformedSourceEntries: [{}] }, now),
 		/could not be read/
 	);
+});
+
+test('summarizes large notice lists without losing delay counts', () => {
+	const many = Array.from({ length: 1000 }, (_, index) => ({
+		schoolName: `Fictional School ${index}`,
+		closureStatus: index < 700 ? 'Closed' : index < 900 ? '2 hour delay' : 'Closed for activities only'
+	}));
+	assert.deepEqual(summarizeNotices(many), { total: 1000, closed: 700, other: 300 });
 });
